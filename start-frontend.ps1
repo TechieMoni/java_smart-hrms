@@ -1,0 +1,3 @@
+$ErrorActionPreference = "Stop"
+Set-Location "$PSScriptRoot\SmartHRMS"
+npx ng serve --host 127.0.0.1 --port 4200

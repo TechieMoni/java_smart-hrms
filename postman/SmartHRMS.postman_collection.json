@@ -1,0 +1,114 @@
+{
+  "info": {
+    "name": "SmartHRMS",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api" },
+    { "key": "token", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login Acme admin",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const json = pm.response.json();",
+                "pm.collectionVariables.set('token', json.data.accessToken);"
+              ]
+            }
+          }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"companyCode\": \"acme-india\",\n  \"email\": \"admin@acme.com\",\n  \"password\": \"Admin@123\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Me",
+          "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" }
+        },
+        {
+          "name": "Login Globex admin",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const json = pm.response.json();",
+                "pm.collectionVariables.set('token', json.data.accessToken);"
+              ]
+            }
+          }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"companyCode\": \"globex\",\n  \"email\": \"admin@globex.com\",\n  \"password\": \"Admin@123\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "People",
+      "item": [
+        { "name": "Dashboard", "request": { "method": "GET", "url": "{{baseUrl}}/dashboard" } },
+        { "name": "Employees", "request": { "method": "GET", "url": "{{baseUrl}}/employees" } },
+        { "name": "Companies", "request": { "method": "GET", "url": "{{baseUrl}}/companies" } },
+        { "name": "Users", "request": { "method": "GET", "url": "{{baseUrl}}/users" } },
+        { "name": "Roles", "request": { "method": "GET", "url": "{{baseUrl}}/roles" } },
+        { "name": "Settings", "request": { "method": "GET", "url": "{{baseUrl}}/settings" } }
+      ]
+    },
+    {
+      "name": "Time",
+      "item": [
+        { "name": "Check in", "request": { "method": "POST", "url": "{{baseUrl}}/attendance/check-in" } },
+        { "name": "Leave balances", "request": { "method": "GET", "url": "{{baseUrl}}/leave/balances" } },
+        { "name": "My leave", "request": { "method": "GET", "url": "{{baseUrl}}/leave/mine" } },
+        { "name": "Shifts", "request": { "method": "GET", "url": "{{baseUrl}}/shifts" } },
+        { "name": "Projects", "request": { "method": "GET", "url": "{{baseUrl}}/projects" } }
+      ]
+    },
+    {
+      "name": "Money",
+      "item": [
+        { "name": "My payslips", "request": { "method": "GET", "url": "{{baseUrl}}/payroll/my-payslips" } },
+        { "name": "My expenses", "request": { "method": "GET", "url": "{{baseUrl}}/expenses/mine" } },
+        { "name": "My declaration", "request": { "method": "GET", "url": "{{baseUrl}}/declarations/mine" } }
+      ]
+    },
+    {
+      "name": "Workplace",
+      "item": [
+        { "name": "Announcements", "request": { "method": "GET", "url": "{{baseUrl}}/announcements" } },
+        { "name": "Documents", "request": { "method": "GET", "url": "{{baseUrl}}/documents" } },
+        { "name": "Chat conversations", "request": { "method": "GET", "url": "{{baseUrl}}/chat/conversations" } },
+        { "name": "Meetings", "request": { "method": "GET", "url": "{{baseUrl}}/meetings" } },
+        { "name": "Notifications", "request": { "method": "GET", "url": "{{baseUrl}}/notifications" } },
+        { "name": "Helpdesk", "request": { "method": "GET", "url": "{{baseUrl}}/helpdesk/tickets" } }
+      ]
+    },
+    {
+      "name": "Talent and reports",
+      "item": [
+        { "name": "Goals", "request": { "method": "GET", "url": "{{baseUrl}}/performance/goals" } },
+        { "name": "Jobs", "request": { "method": "GET", "url": "{{baseUrl}}/recruitment/jobs" } },
+        { "name": "Training", "request": { "method": "GET", "url": "{{baseUrl}}/training/mine" } },
+        { "name": "Surveys", "request": { "method": "GET", "url": "{{baseUrl}}/surveys/open" } },
+        { "name": "Analytics", "request": { "method": "GET", "url": "{{baseUrl}}/analytics" } },
+        { "name": "Employee report", "request": { "method": "GET", "url": "{{baseUrl}}/reports/employees" } }
+      ]
+    }
+  ]
+}
