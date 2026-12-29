@@ -3,6 +3,7 @@ package com.smarthrms.attendance;
 import com.smarthrms.audit.AuditService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.leave.LeaveRequest;
 import com.smarthrms.leave.LeaveRequestRepository;
 import com.smarthrms.leave.LeaveType;
@@ -45,12 +46,13 @@ public class TimeService {
     private final Access access;
     private final NotifyService notes;
     private final AuditService audit;
+    private final DisplayIdService displayIds;
 
     public TimeService(AttendanceRecordRepository attendance, AttendanceRegularizationRepository regs,
                        LeaveRequestRepository leaves, LeaveTypeRepository leaveTypes, CompanySettingsRepository settings,
                        ShiftRepository shifts, ShiftRosterRepository roster, ProjectRepository projects,
                        TimesheetRepository timesheets, TimesheetLineRepository lines, AppUserRepository users,
-                       Access access, NotifyService notes, AuditService audit) {
+                       Access access, NotifyService notes, AuditService audit, DisplayIdService displayIds) {
         this.attendance = attendance;
         this.regs = regs;
         this.leaves = leaves;
@@ -65,6 +67,7 @@ public class TimeService {
         this.access = access;
         this.notes = notes;
         this.audit = audit;
+        this.displayIds = displayIds;
     }
 
     public Map<String, Object> today() {
@@ -119,7 +122,7 @@ public class TimeService {
     }
 
     public Map<String, Object> month(String userId, int year, int month) {
-        String uid = userId == null || userId.isBlank() ? access.me().userId() : userId;
+        String uid = userId == null || userId.isBlank() ? access.me().userId() : access.user(userId).getId();
         if (!uid.equals(access.me().userId())) {
             access.needAny("employees", "attendance");
             if (!access.me().can("employees.all") && access.scope().stream().noneMatch(u -> u.getId().equals(uid))) {
@@ -190,6 +193,7 @@ public class TimeService {
         r.setReason(reason.trim());
         r.setStatus("Pending");
         regs.save(r);
+        displayIds.assign("regularization", access.companyId(), r.getId());
         notifyApprovers(access.me().userId(), access.me().name() + " asked to regularize " + date + ".");
         return r;
     }
@@ -209,9 +213,10 @@ public class TimeService {
 
     @Transactional
     public AttendanceRegularization decideReg(String id, boolean approve) {
-        AttendanceRegularization r = regs.findById(id).orElseThrow(() -> ApiException.notFound("Request not found."));
+        final String resolved = displayIds.resolve("regularization", access.companyId(), id);
+        AttendanceRegularization r = regs.findById(resolved).orElseThrow(() -> ApiException.notFound("Request not found."));
         if (!access.companyId().equals(r.getCompanyId()) || !"Pending".equals(r.getStatus())) throw ApiException.badRequest("That request cannot be decided.");
-        if (regQueue().stream().noneMatch(x -> x.getId().equals(id))) throw ApiException.forbidden("Your role does not allow this.");
+        if (regQueue().stream().noneMatch(x -> x.getId().equals(resolved))) throw ApiException.forbidden("Your role does not allow this.");
         r.setStatus(approve ? "Approved" : "Rejected");
         r.setDecidedBy(access.me().userId());
         regs.save(r);
@@ -288,6 +293,7 @@ public class TimeService {
         l.setReason(reason.trim());
         l.setStatus("Pending");
         leaves.save(l);
+        displayIds.assign("leave", access.companyId(), l.getId());
         notifyApprovers(access.me().userId(), access.me().name() + " requested " + days + " day(s) of " + type + " leave.");
         audit.log("Leave applied", type + " " + from + " to " + to);
         return l;
@@ -301,6 +307,7 @@ public class TimeService {
 
     @Transactional
     public LeaveRequest cancelLeave(String id) {
+        id = displayIds.resolve("leave", access.companyId(), id);
         LeaveRequest l = leaves.findById(id).orElseThrow(() -> ApiException.notFound("Leave not found."));
         if (!l.getUserId().equals(access.me().userId()) || !"Pending".equals(l.getStatus())) {
             throw ApiException.badRequest("Only a pending request can be cancelled.");
@@ -319,8 +326,9 @@ public class TimeService {
 
     @Transactional
     public LeaveRequest decideLeave(String id, boolean approve) {
-        LeaveRequest l = leaves.findById(id).orElseThrow(() -> ApiException.notFound("Leave not found."));
-        if (leaveQueue().stream().noneMatch(x -> x.getId().equals(id))) throw ApiException.forbidden("Your role does not allow this.");
+        final String resolved = displayIds.resolve("leave", access.companyId(), id);
+        LeaveRequest l = leaves.findById(resolved).orElseThrow(() -> ApiException.notFound("Leave not found."));
+        if (leaveQueue().stream().noneMatch(x -> x.getId().equals(resolved))) throw ApiException.forbidden("Your role does not allow this.");
         l.setStatus(approve ? "Approved" : "Rejected");
         l.setDecidedBy(access.me().userId());
         leaves.save(l);
@@ -342,19 +350,22 @@ public class TimeService {
     @Transactional
     public Shift saveShift(String id, Map<String, Object> body) {
         access.need("shifts");
-        Shift s = id == null ? new Shift() : shifts.findById(id).orElseThrow(() -> ApiException.notFound("Shift not found."));
+        Shift s = id == null ? new Shift() : shifts.findById(displayIds.resolve("shift", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Shift not found."));
         if (s.getId() == null) { s.setId(Ids.next()); s.setCompanyId(access.companyId()); }
         if (!access.companyId().equals(s.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         s.setName(str(body.get("name")));
         s.setStartTime(str(body.getOrDefault("start", body.get("startTime"))));
         s.setEndTime(str(body.getOrDefault("end", body.get("endTime"))));
         if (s.getName().isBlank()) throw ApiException.badRequest("Enter a shift name.");
-        return shifts.save(s);
+        Shift saved = shifts.save(s);
+        displayIds.assign("shift", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public void deleteShift(String id) {
         access.need("shifts");
+        id = displayIds.resolve("shift", access.companyId(), id);
         if (roster.countByShiftId(id) > 0) throw ApiException.badRequest("This shift is used on the roster.");
         Shift s = shifts.findById(id).orElseThrow(() -> ApiException.notFound("Shift not found."));
         if (!access.companyId().equals(s.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
@@ -369,12 +380,13 @@ public class TimeService {
     @Transactional
     public ShiftRoster putRoster(String userId, LocalDate date, String shiftId) {
         access.need("shifts");
-        access.sameCompany(userId);
-        ShiftRoster row = roster.findByCompanyIdAndUserIdAndWorkDate(access.companyId(), userId, date).orElseGet(() -> {
+        final String resolvedUser = access.sameCompany(userId).getId();
+        if (shiftId != null && !shiftId.isBlank()) shiftId = displayIds.resolve("shift", access.companyId(), shiftId);
+        ShiftRoster row = roster.findByCompanyIdAndUserIdAndWorkDate(access.companyId(), resolvedUser, date).orElseGet(() -> {
             ShiftRoster n = new ShiftRoster();
             n.setId(Ids.next());
             n.setCompanyId(access.companyId());
-            n.setUserId(userId);
+            n.setUserId(resolvedUser);
             n.setWorkDate(date);
             return n;
         });
@@ -424,12 +436,14 @@ public class TimeService {
         p.setBillable(!Boolean.FALSE.equals(body.get("billable")));
         p.setActive(true);
         if (p.getCode().isBlank() || p.getName().isBlank()) throw ApiException.badRequest("Enter a project code and name.");
-        return projects.save(p);
+        Project saved = projects.save(p);
+        displayIds.assign("project", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public Project setProjectActive(String id, boolean active) {
-        Project p = projects.findById(id).orElseThrow(() -> ApiException.notFound("Project not found."));
+        Project p = projects.findById(displayIds.resolve("project", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Project not found."));
         if (!access.companyId().equals(p.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         p.setActive(active);
         return projects.save(p);
@@ -459,6 +473,7 @@ public class TimeService {
         });
         if (!"Draft".equals(t.getStatus()) && !"Rejected".equals(t.getStatus())) throw ApiException.badRequest("This week is locked.");
         timesheets.save(t);
+        displayIds.assign("timesheet", access.companyId(), t.getId());
         lines.deleteByTimesheetId(t.getId());
         if (lineBodies != null) {
             for (Map<String, Object> body : lineBodies) {
@@ -496,17 +511,18 @@ public class TimeService {
 
     @Transactional
     public Timesheet decideTimesheet(String userId, LocalDate week, boolean approve, String reason) {
-        Timesheet t = timesheets.findByCompanyIdAndUserIdAndWeekStart(access.companyId(), userId, week)
+        final String resolvedUser = access.user(userId).getId();
+        Timesheet t = timesheets.findByCompanyIdAndUserIdAndWeekStart(access.companyId(), resolvedUser, week)
                 .orElseThrow(() -> ApiException.notFound("Timesheet not found."));
         if (!"Submitted".equals(t.getStatus())) throw ApiException.badRequest("Only a submitted timesheet can be decided.");
-        if (timesheetQueue().stream().noneMatch(x -> userId.equals(x.get("userId")) && week.equals(x.get("weekStart")))) {
+        if (timesheetQueue().stream().noneMatch(x -> resolvedUser.equals(x.get("userId")) && week.equals(x.get("weekStart")))) {
             throw ApiException.forbidden("Your role does not allow this.");
         }
         t.setStatus(approve ? "Approved" : "Rejected");
         t.setReason(reason);
         t.setDecidedBy(access.me().userId());
         timesheets.save(t);
-        notes.push(t.getCompanyId(), userId, "Your timesheet was " + t.getStatus().toLowerCase() + ".", "/timesheets");
+        notes.push(t.getCompanyId(), resolvedUser, "Your timesheet was " + t.getStatus().toLowerCase() + ".", "/timesheets");
         return t;
     }
 

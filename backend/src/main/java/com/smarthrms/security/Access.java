@@ -1,6 +1,7 @@
 package com.smarthrms.security;
 
 import com.smarthrms.common.ApiException;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.user.AppUser;
 import com.smarthrms.user.AppUserRepository;
 import com.smarthrms.user.Role;
@@ -14,10 +15,12 @@ import java.util.Set;
 public class Access {
     private final AppUserRepository users;
     private final RoleRepository roles;
+    private final DisplayIdService displayIds;
 
-    public Access(AppUserRepository users, RoleRepository roles) {
+    public Access(AppUserRepository users, RoleRepository roles, DisplayIdService displayIds) {
         this.users = users;
         this.roles = roles;
+        this.displayIds = displayIds;
     }
 
     public CurrentUser me() {
@@ -49,7 +52,9 @@ public class Access {
     }
 
     public AppUser user(String id) {
-        return users.findById(id).orElseThrow(() -> ApiException.notFound("That person was not found."));
+        String scope = me().companyId();
+        String resolved = displayIds.resolve("user", scope, id);
+        return users.findById(resolved).or(() -> users.findById(id)).orElseThrow(() -> ApiException.notFound("That person was not found."));
     }
 
     public AppUser sameCompany(String id) {

@@ -5,6 +5,7 @@ import com.smarthrms.auth.AuthService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
 import com.smarthrms.common.PermissionCatalog;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.company.Company;
 import com.smarthrms.company.CompanyRepository;
 import com.smarthrms.leave.LeaveType;
@@ -37,10 +38,11 @@ public class PlatformService {
     private final AuthService auth;
     private final AuditService audit;
     private final PasswordEncoder encoder;
+    private final DisplayIdService displayIds;
 
     public PlatformService(CompanyRepository companies, AppUserRepository users, RoleRepository roles,
                            CompanySettingsRepository settings, LeaveTypeRepository leaveTypes, Access access,
-                           AuthService auth, AuditService audit, PasswordEncoder encoder) {
+                           AuthService auth, AuditService audit, PasswordEncoder encoder, DisplayIdService displayIds) {
         this.companies = companies;
         this.users = users;
         this.roles = roles;
@@ -50,6 +52,7 @@ public class PlatformService {
         this.auth = auth;
         this.audit = audit;
         this.encoder = encoder;
+        this.displayIds = displayIds;
     }
 
     public List<Map<String, Object>> companies() {
@@ -57,6 +60,7 @@ public class PlatformService {
         return companies.findAllByOrderByNameAsc().stream().map(c -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", c.getId());
+            m.put("displayId", displayIds.get(c.getId()));
             m.put("code", c.getCode());
             m.put("name", c.getName());
             m.put("active", c.isActive());
@@ -93,6 +97,7 @@ public class PlatformService {
         c.setName(name.trim());
         c.setActive(true);
         companies.save(c);
+        displayIds.assign("company", DisplayIdService.GLOBAL, id);
         CompanySettings s = new CompanySettings();
         s.setCompanyId(id);
         settings.save(s);
@@ -103,16 +108,17 @@ public class PlatformService {
             t.setName(e.getKey());
             t.setQuota(e.getValue());
             leaveTypes.save(t);
+            displayIds.assign("leaveType", id, t.getId());
         }
         createUser(id, admin.get("name"), admin.get("email"), admin.get("password"), "admin", null, null, null, null);
         audit.log("Company added", name.trim());
-        return Map.of("id", id, "code", code, "name", name.trim(), "active", true);
+        return Map.of("id", id, "displayId", displayIds.get(id), "code", code, "name", name.trim(), "active", true);
     }
 
     @Transactional
     public Map<String, Object> toggleCompany(String id, boolean active) {
         access.need("companies");
-        Company c = companies.findById(id).orElseThrow(() -> ApiException.notFound("Company not found."));
+        Company c = companies.findById(displayIds.resolve("company", DisplayIdService.GLOBAL, id)).orElseThrow(() -> ApiException.notFound("Company not found."));
         c.setActive(active);
         companies.save(c);
         audit.log(active ? "Company enabled" : "Company disabled", c.getName());
@@ -123,7 +129,7 @@ public class PlatformService {
         access.need("users");
         String companyId = access.companyId();
         return users.findByCompanyId(companyId).stream()
-                .filter(u -> q == null || q.isBlank() || (u.getName() + " " + u.getEmail()).toLowerCase().contains(q.toLowerCase()))
+                .filter(u -> q == null || q.isBlank() || (u.getName() + " " + u.getEmail() + " " + displayIds.get(u.getId())).toLowerCase().contains(q.toLowerCase()))
                 .filter(u -> roleId == null || roleId.isBlank() || roleId.equals(u.getRoleId()))
                 .map(u -> auth.userView(u, companyId))
                 .toList();
@@ -160,9 +166,10 @@ public class PlatformService {
             u.setRoleId(roleId);
         }
         if (body.containsKey("managerId")) {
-            String managerId = str(body.get("managerId"));
+            String managerId = blankToNull(str(body.get("managerId")));
+            if (managerId != null) managerId = access.sameCompany(managerId).getId();
             assertNoLoop(u.getId(), managerId);
-            u.setManagerId(blankToNull(managerId));
+            u.setManagerId(managerId);
         }
         if (body.containsKey("active")) u.setActive(Boolean.TRUE.equals(body.get("active")) || "true".equals(String.valueOf(body.get("active"))));
         users.save(u);
@@ -203,13 +210,14 @@ public class PlatformService {
             role.setCompanyId(companyId);
             role.setBuiltIn(false);
         } else {
-            role = roles.findById(id).orElseThrow(() -> ApiException.notFound("Role not found."));
+            role = roles.findById(displayIds.resolve("role", companyId, id)).orElseThrow(() -> ApiException.notFound("Role not found."));
             if (role.isBuiltIn()) throw ApiException.badRequest("Built-in roles cannot be edited.");
             if (!companyId.equals(role.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         }
         role.setName(roleName);
         role.setPermissions(perms);
         roles.save(role);
+        if (!role.isBuiltIn()) displayIds.assign("role", companyId, role.getId());
         audit.log("Role saved", roleName);
         return roleView(role);
     }
@@ -217,7 +225,7 @@ public class PlatformService {
     @Transactional
     public void deleteRole(String id) {
         access.need("roles");
-        Role role = roles.findById(id).orElseThrow(() -> ApiException.notFound("Role not found."));
+        Role role = roles.findById(displayIds.resolve("role", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Role not found."));
         if (role.isBuiltIn() || !access.companyId().equals(role.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         if (!access.covers(role.getPermissions())) throw ApiException.forbidden("Your role does not allow this.");
         if (users.countByRoleId(id) > 0) throw ApiException.badRequest("Move its users to another role first.");
@@ -276,6 +284,7 @@ public class PlatformService {
                 if (t.getId() == null) { t.setId(Ids.next()); t.setCompanyId(companyId); t.setName(name); }
                 t.setQuota(q);
                 leaveTypes.save(t);
+                displayIds.assign("leaveType", companyId, t.getId());
             });
         }
         audit.log("Settings updated", "Hours " + s.getWorkStart() + "-" + s.getWorkEnd());
@@ -302,9 +311,12 @@ public class PlatformService {
         u.setStatus("Onboarding");
         u.setTitle(blankToNull(title));
         u.setDept(blankToNull(dept));
+        if (managerId != null && !managerId.isBlank()) managerId = access.user(managerId).getId();
         u.setManagerId(blankToNull(managerId));
         if (joinDate != null && !joinDate.isBlank()) u.setJoinDate(java.time.LocalDate.parse(joinDate));
         u.setEmployeeCode(nextCode(companyId));
+        users.save(u);
+        u.setDisplayId(displayIds.assign("user", companyId, u.getId()));
         users.save(u);
         return u;
     }

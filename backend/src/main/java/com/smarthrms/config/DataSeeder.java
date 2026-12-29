@@ -25,6 +25,7 @@ import com.smarthrms.user.PermissionRepository;
 import com.smarthrms.user.Role;
 import com.smarthrms.user.RoleRepository;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 @Component
+@Order(50)
 public class DataSeeder implements CommandLineRunner {
     private final PermissionRepository permissions;
     private final RoleRepository roles;

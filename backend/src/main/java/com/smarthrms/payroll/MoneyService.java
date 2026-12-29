@@ -4,6 +4,7 @@ import com.smarthrms.attendance.TimeService;
 import com.smarthrms.audit.AuditService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.declaration.TaxDeclaration;
 import com.smarthrms.declaration.TaxDeclarationRepository;
 import com.smarthrms.expense.ExpenseClaim;
@@ -35,11 +36,12 @@ public class MoneyService {
     private final TimeService time;
     private final NotifyService notes;
     private final AuditService audit;
+    private final DisplayIdService displayIds;
 
     public MoneyService(SalaryStructureRepository salaries, PayrollRunRepository runs, PayrollLineRepository lines,
                         PayrollAdjustmentRepository adjustments, ExpenseClaimRepository expenses,
                         TaxDeclarationRepository declarations, CompanySettingsRepository settings, AppUserRepository users,
-                        Access access, TimeService time, NotifyService notes, AuditService audit) {
+                        Access access, TimeService time, NotifyService notes, AuditService audit, DisplayIdService displayIds) {
         this.salaries = salaries;
         this.runs = runs;
         this.lines = lines;
@@ -52,6 +54,7 @@ public class MoneyService {
         this.time = time;
         this.notes = notes;
         this.audit = audit;
+        this.displayIds = displayIds;
     }
 
     public List<SalaryStructure> salaryList() {
@@ -62,7 +65,7 @@ public class MoneyService {
     @Transactional
     public SalaryStructure saveSalary(String userId, Map<String, Object> body) {
         access.need("payroll.manage");
-        access.sameCompany(userId);
+        userId = access.sameCompany(userId).getId();
         int basic = num(body.get("basic"));
         if (basic <= 0) throw ApiException.badRequest("Basic pay must be more than 0.");
         SalaryStructure s = salaries.findById(userId).orElseGet(SalaryStructure::new);
@@ -107,7 +110,9 @@ public class MoneyService {
             n.setId(Ids.next());
             n.setCompanyId(access.companyId());
             n.setMonth(month);
-            return n;
+            PayrollRun saved = runs.save(n);
+            displayIds.assign("payroll", access.companyId(), saved.getId());
+            return saved;
         });
         if (!"Draft".equals(run.getStatus()) && run.getStatus() != null && !"Not run".equals(run.getStatus())) {
             if (!"Draft".equals(run.getStatus())) throw ApiException.badRequest(month + " is " + run.getStatus().toLowerCase() + " and locked.");
@@ -186,6 +191,7 @@ public class MoneyService {
     @Transactional
     public PayrollAdjustment setAdjustment(String month, String userId, Map<String, Object> body) {
         access.need("payroll.manage");
+        userId = access.sameCompany(userId).getId();
         PayrollRun run = runs.findByCompanyIdAndMonth(access.companyId(), month).orElse(null);
         if (run != null && !"Draft".equals(run.getStatus())) throw ApiException.badRequest("This month is locked.");
         int bonus = num(body.get("bonus"));
@@ -304,12 +310,14 @@ public class MoneyService {
         e.setStatus("Pending");
         e.setAt(java.time.Instant.now());
         expenses.save(e);
+        displayIds.assign("expense", access.companyId(), e.getId());
         audit.log("Expense claimed", e.getCat());
         return e;
     }
 
     @Transactional
     public ExpenseClaim withdraw(String id) {
+        id = displayIds.resolve("expense", access.companyId(), id);
         ExpenseClaim e = expenses.findById(id).orElseThrow(() -> ApiException.notFound("Claim not found."));
         if (!e.getUserId().equals(access.me().userId()) || !"Pending".equals(e.getStatus())) throw ApiException.badRequest("Only a pending claim can be withdrawn.");
         e.setStatus("Withdrawn");
@@ -319,6 +327,7 @@ public class MoneyService {
     @Transactional
     public ExpenseClaim decideExpense(String id, boolean approve) {
         access.needAny("approvals", "employees.all");
+        id = displayIds.resolve("expense", access.companyId(), id);
         ExpenseClaim e = expenses.findById(id).orElseThrow(() -> ApiException.notFound("Claim not found."));
         if (!access.companyId().equals(e.getCompanyId()) || !"Pending".equals(e.getStatus())) throw ApiException.badRequest("That claim cannot be decided.");
         e.setStatus(approve ? "Approved" : "Rejected");
@@ -385,6 +394,7 @@ public class MoneyService {
     @Transactional
     public TaxDeclaration decideDeclaration(String userId, boolean approve, String note) {
         access.need("payroll.manage");
+        userId = access.sameCompany(userId).getId();
         TaxDeclaration d = declarations.findByUserIdAndFy(userId, fy()).orElseThrow(() -> ApiException.notFound("Declaration not found."));
         if (!approve && (note == null || note.isBlank())) throw ApiException.badRequest("Add a note when returning a declaration.");
         d.setStatus(approve ? "Approved" : "Returned");

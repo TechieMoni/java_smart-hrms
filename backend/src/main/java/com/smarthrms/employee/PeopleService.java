@@ -6,6 +6,7 @@ import com.smarthrms.audit.AuditService;
 import com.smarthrms.auth.AuthService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.organization.Department;
 import com.smarthrms.organization.DepartmentRepository;
 import com.smarthrms.organization.Designation;
@@ -39,11 +40,12 @@ public class PeopleService {
     private final PlatformService platform;
     private final AuditService audit;
     private final PasswordEncoder encoder;
+    private final DisplayIdService displayIds;
 
     public PeopleService(AppUserRepository users, DepartmentRepository departments, DesignationRepository designations,
                          OnboardingTaskRepository onboarding, OffboardingRepository offboarding, OffboardingTaskRepository offTasks,
                          AssetRepository assets, Access access, AuthService auth, PlatformService platform,
-                         AuditService audit, PasswordEncoder encoder) {
+                         AuditService audit, PasswordEncoder encoder, DisplayIdService displayIds) {
         this.users = users;
         this.departments = departments;
         this.designations = designations;
@@ -56,6 +58,7 @@ public class PeopleService {
         this.platform = platform;
         this.audit = audit;
         this.encoder = encoder;
+        this.displayIds = displayIds;
     }
 
     public List<Map<String, Object>> employees(String q, String status, String dept) {
@@ -64,7 +67,7 @@ public class PeopleService {
         // filters by employees.all / manager scope in the UI.
         List<AppUser> list = access.companyUsers();
         return list.stream()
-                .filter(u -> q == null || q.isBlank() || (u.getName() + " " + u.getEmail() + " " + n(u.getTitle())).toLowerCase().contains(q.toLowerCase()))
+                .filter(u -> q == null || q.isBlank() || (u.getName() + " " + u.getEmail() + " " + n(u.getTitle()) + " " + displayIds.get(u.getId())).toLowerCase().contains(q.toLowerCase()))
                 .filter(u -> status == null || status.isBlank() || status.equals(displayStatus(u)))
                 .filter(u -> dept == null || dept.isBlank() || dept.equals(u.getDept()))
                 .map(this::employeeView)
@@ -116,8 +119,10 @@ public class PeopleService {
         if (body.containsKey("dept")) u.setDept(str(body.get("dept")));
         if (body.containsKey("joinDate") && !str(body.get("joinDate")).isBlank()) u.setJoinDate(LocalDate.parse(str(body.get("joinDate"))));
         if (body.containsKey("managerId")) {
-            platform.assertNoLoop(id, str(body.get("managerId")));
-            u.setManagerId(PlatformService.blankToNull(str(body.get("managerId"))));
+            String managerId = PlatformService.blankToNull(str(body.get("managerId")));
+            if (managerId != null) managerId = access.sameCompany(managerId).getId();
+            platform.assertNoLoop(u.getId(), managerId);
+            u.setManagerId(managerId);
         }
         if (body.containsKey("status")) u.setStatus(str(body.get("status")));
         ensureOrg(u.getDept(), u.getTitle());
@@ -333,6 +338,7 @@ public class PeopleService {
             d.setCompanyId(access.companyId());
             d.setName(name.trim());
             departments.save(d);
+            displayIds.assign("department", access.companyId(), d.getId());
             audit.log("Department added", name.trim());
             return d;
         });
@@ -341,8 +347,9 @@ public class PeopleService {
     @Transactional
     public Department setHead(String id, String headUserId) {
         access.need("organization");
-        Department d = departments.findById(id).orElseThrow(() -> ApiException.notFound("Department not found."));
+        Department d = departments.findById(displayIds.resolve("department", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Department not found."));
         if (!access.companyId().equals(d.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
+        if (headUserId != null && !headUserId.isBlank()) headUserId = access.sameCompany(headUserId).getId();
         d.setHeadUserId(PlatformService.blankToNull(headUserId));
         return departments.save(d);
     }
@@ -350,7 +357,7 @@ public class PeopleService {
     @Transactional
     public void deleteDepartment(String id) {
         access.need("organization");
-        Department d = departments.findById(id).orElseThrow(() -> ApiException.notFound("Department not found."));
+        Department d = departments.findById(displayIds.resolve("department", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Department not found."));
         if (!access.companyId().equals(d.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         departments.delete(d);
         audit.log("Department deleted", d.getName());
@@ -366,6 +373,7 @@ public class PeopleService {
             d.setCompanyId(access.companyId());
             d.setName(name.trim());
             designations.save(d);
+            displayIds.assign("designation", access.companyId(), d.getId());
             audit.log("Designation added", name.trim());
             return d;
         });
@@ -374,7 +382,7 @@ public class PeopleService {
     @Transactional
     public void deleteDesignation(String id) {
         access.need("organization");
-        Designation d = designations.findById(id).orElseThrow(() -> ApiException.notFound("Designation not found."));
+        Designation d = designations.findById(displayIds.resolve("designation", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Designation not found."));
         if (!access.companyId().equals(d.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         designations.delete(d);
     }

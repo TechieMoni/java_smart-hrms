@@ -7,6 +7,8 @@ import com.smarthrms.announcement.AnnouncementLikeRepository;
 import com.smarthrms.announcement.AnnouncementRepository;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdAdvice;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.document.DocumentFile;
 import com.smarthrms.document.DocumentFileRepository;
 import com.smarthrms.document.DocumentStar;
@@ -56,6 +58,8 @@ public class WorkplaceService {
     private final Access access;
     private final AuthService auth;
     private final SimpMessagingTemplate messaging;
+    private final DisplayIdService displayIds;
+    private final DisplayIdAdvice displayIdAdvice;
 
     public WorkplaceService(DocumentFileRepository documents, DocumentStarRepository stars, FileStore files,
                             ChatConversationRepository conversations, ChatMemberRepository members, ChatMessageRepository messages,
@@ -63,7 +67,7 @@ public class WorkplaceService {
                             MeetingParticipantRepository participants, AnnouncementRepository announcements,
                             AnnouncementLikeRepository likes, AppNotificationRepository notifications,
                             HelpdeskTicketRepository tickets, AppUserRepository users, Access access, AuthService auth,
-                            SimpMessagingTemplate messaging) {
+                            SimpMessagingTemplate messaging, DisplayIdService displayIds, DisplayIdAdvice displayIdAdvice) {
         this.documents = documents;
         this.stars = stars;
         this.files = files;
@@ -82,6 +86,8 @@ public class WorkplaceService {
         this.access = access;
         this.auth = auth;
         this.messaging = messaging;
+        this.displayIds = displayIds;
+        this.displayIdAdvice = displayIdAdvice;
     }
 
     public List<Map<String, Object>> listDocuments(String folder, String q, String sort) {
@@ -111,10 +117,12 @@ public class WorkplaceService {
         d.setStoragePath(stored.path());
         d.setAt(Instant.now());
         documents.save(d);
+        displayIds.assign("document", access.companyId(), d.getId());
         return docView(d, false);
     }
 
     public DocumentFile document(String id) {
+        id = displayIds.resolve("document", access.companyId(), id);
         DocumentFile d = documents.findById(id).orElseThrow(() -> ApiException.notFound("Document not found."));
         if (!access.companyId().equals(d.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         if ("Personal".equals(d.getFolder()) && !access.me().userId().equals(d.getOwnerId()) && !access.me().can("employees.all")) {
@@ -169,7 +177,7 @@ public class WorkplaceService {
 
     @Transactional
     public Map<String, Object> direct(String userId) {
-        access.sameCompany(userId);
+        userId = access.sameCompany(userId).getId();
         for (ChatMember m : members.findByUserId(access.me().userId())) {
             ChatConversation c = conversations.findById(m.getConversationId()).orElse(null);
             if (c != null && "direct".equals(c.getKind()) && members.existsByConversationIdAndUserId(c.getId(), userId)) {
@@ -183,6 +191,7 @@ public class WorkplaceService {
         c.setCreatedBy(access.me().userId());
         c.setAt(Instant.now());
         conversations.save(c);
+        displayIds.assign("conversation", access.companyId(), c.getId());
         addMember(c.getId(), access.me().userId());
         addMember(c.getId(), userId);
         return convView(c);
@@ -199,18 +208,21 @@ public class WorkplaceService {
         c.setCreatedBy(access.me().userId());
         c.setAt(Instant.now());
         conversations.save(c);
+        displayIds.assign("conversation", access.companyId(), c.getId());
         addMember(c.getId(), access.me().userId());
-        if (memberIds != null) memberIds.forEach(id -> { access.sameCompany(id); addMember(c.getId(), id); });
+        if (memberIds != null) memberIds.forEach(id -> addMember(c.getId(), access.sameCompany(id).getId()));
         return convView(c);
     }
 
     public List<ChatMessage> messages(String conversationId) {
+        conversationId = conversation(conversationId);
         requireMember(conversationId);
         return messages.findByConversationIdOrderByAtAsc(conversationId);
     }
 
     @Transactional
     public ChatMessage send(String conversationId, String text) {
+        conversationId = conversation(conversationId);
         requireMember(conversationId);
         if (text == null || text.isBlank()) throw ApiException.badRequest("Enter a message.");
         ChatMessage m = new ChatMessage();
@@ -221,12 +233,14 @@ public class WorkplaceService {
         m.setText(text.trim());
         m.setAt(Instant.now());
         messages.save(m);
-        messaging.convertAndSend("/topic/chat/" + conversationId, m);
+        displayIds.assign("message", access.companyId(), m.getId());
+        messaging.convertAndSend("/topic/chat/" + displayIds.pub(conversationId), displayIdAdvice.expose(m));
         return m;
     }
 
     @Transactional
     public ChatMessage attach(String conversationId, MultipartFile file) {
+        conversationId = conversation(conversationId);
         requireMember(conversationId);
         FileStore.Stored stored = files.save(access.companyId(), "chat", Ids.next(), file);
         ChatAttachment a = new ChatAttachment();
@@ -238,6 +252,7 @@ public class WorkplaceService {
         a.setSizeBytes(stored.size());
         a.setStoragePath(stored.path());
         attachments.save(a);
+        displayIds.assign("attachment", access.companyId(), a.getId());
         ChatMessage m = new ChatMessage();
         m.setId(Ids.next());
         m.setConversationId(conversationId);
@@ -247,12 +262,14 @@ public class WorkplaceService {
         m.setAttachmentId(a.getId());
         m.setAt(Instant.now());
         messages.save(m);
-        messaging.convertAndSend("/topic/chat/" + conversationId, m);
+        displayIds.assign("message", access.companyId(), m.getId());
+        messaging.convertAndSend("/topic/chat/" + displayIds.pub(conversationId), displayIdAdvice.expose(m));
         return m;
     }
 
     @Transactional
     public void markRead(String conversationId) {
+        conversationId = conversation(conversationId);
         requireMember(conversationId);
         ChatReadState s = reads.findByConversationIdAndUserId(conversationId, access.me().userId()).orElseGet(ChatReadState::new);
         if (s.getId() == null) {
@@ -293,7 +310,7 @@ public class WorkplaceService {
 
     @Transactional
     public Map<String, Object> saveMeeting(String id, Map<String, Object> body) {
-        Meeting m = id == null ? new Meeting() : meetings.findById(id).orElseThrow(() -> ApiException.notFound("Meeting not found."));
+        Meeting m = id == null ? new Meeting() : meetings.findById(displayIds.resolve("meeting", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Meeting not found."));
         if (m.getId() == null) {
             m.setId(Ids.next());
             m.setCompanyId(access.companyId());
@@ -307,6 +324,7 @@ public class WorkplaceService {
         m.setLocation(str(body.get("location")));
         m.setAgenda(str(body.get("agenda")));
         meetings.save(m);
+        displayIds.assign("meeting", access.companyId(), m.getId());
         participants.deleteByMeetingId(m.getId());
         addParticipant(m.getId(), access.me().userId());
         Object raw = body.get("participantIds");
@@ -316,12 +334,12 @@ public class WorkplaceService {
 
     @Transactional
     public Map<String, Object> meetingStatus(String id, String status) {
-        Meeting m = meetings.findById(id).orElseThrow(() -> ApiException.notFound("Meeting not found."));
+        Meeting m = meetings.findById(displayIds.resolve("meeting", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Meeting not found."));
         if (!access.companyId().equals(m.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         m.setStatus(status);
         meetings.save(m);
         if ("Joined".equals(status) || "In progress".equals(status)) {
-            participants.findByMeetingIdAndUserId(id, access.me().userId()).ifPresent(p -> { p.setJoined(true); participants.save(p); });
+            participants.findByMeetingIdAndUserId(m.getId(), access.me().userId()).ifPresent(p -> { p.setJoined(true); participants.save(p); });
         }
         return meetingView(m);
     }
@@ -349,6 +367,7 @@ public class WorkplaceService {
         a.setAt(Instant.now());
         if (a.getTitle().isBlank() || a.getBody().isBlank()) throw ApiException.badRequest("Enter a title and message.");
         announcements.save(a);
+        displayIds.assign("announcement", access.companyId(), a.getId());
         users.findByCompanyId(access.companyId()).forEach(u -> {
             // notifications created by caller if needed
         });
@@ -357,11 +376,12 @@ public class WorkplaceService {
 
     @Transactional
     public Map<String, Object> like(String id) {
-        Announcement a = announcements.findById(id).orElseThrow(() -> ApiException.notFound("Announcement not found."));
-        likes.findByAnnouncementIdAndUserId(id, access.me().userId()).ifPresentOrElse(likes::delete, () -> {
+        final String resolved = displayIds.resolve("announcement", access.companyId(), id);
+        Announcement a = announcements.findById(resolved).orElseThrow(() -> ApiException.notFound("Announcement not found."));
+        likes.findByAnnouncementIdAndUserId(resolved, access.me().userId()).ifPresentOrElse(likes::delete, () -> {
             AnnouncementLike l = new AnnouncementLike();
             l.setId(Ids.next());
-            l.setAnnouncementId(id);
+            l.setAnnouncementId(resolved);
             l.setUserId(access.me().userId());
             l.setCompanyId(access.companyId());
             likes.save(l);
@@ -372,7 +392,7 @@ public class WorkplaceService {
     @Transactional
     public Map<String, Object> pin(String id) {
         access.need("announcements.publish");
-        Announcement a = announcements.findById(id).orElseThrow(() -> ApiException.notFound("Announcement not found."));
+        Announcement a = announcements.findById(displayIds.resolve("announcement", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Announcement not found."));
         a.setPinned(!a.isPinned());
         return annView(announcements.save(a));
     }
@@ -387,7 +407,7 @@ public class WorkplaceService {
 
     @Transactional
     public void readNote(String id) {
-        AppNotification n = notifications.findById(id).orElseThrow(() -> ApiException.notFound("Notification not found."));
+        AppNotification n = notifications.findById(displayIds.resolve("notification", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Notification not found."));
         if (!n.getUserId().equals(access.me().userId())) throw ApiException.forbidden("Your role does not allow this.");
         n.setReadFlag(true);
         notifications.save(n);
@@ -408,7 +428,7 @@ public class WorkplaceService {
                 ? tickets.findByCompanyIdOrderByAtDesc(access.companyId())
                 : tickets.findByCompanyIdAndUserIdOrderByAtDesc(access.companyId(), access.me().userId());
         return list.stream()
-                .filter(t -> q == null || q.isBlank() || (t.getTitle() + " " + t.getBody()).toLowerCase().contains(q.toLowerCase()))
+                .filter(t -> q == null || q.isBlank() || (t.getTitle() + " " + t.getBody() + " " + displayIds.get(t.getId())).toLowerCase().contains(q.toLowerCase()))
                 .filter(t -> status == null || status.isBlank() || "All".equals(status) || status.equals(t.getStatus()))
                 .toList();
     }
@@ -425,12 +445,14 @@ public class WorkplaceService {
         t.setStatus("Open");
         t.setAt(Instant.now());
         if (t.getTitle().isBlank() || t.getBody().isBlank()) throw ApiException.badRequest("Enter a title and details.");
-        return tickets.save(t);
+        HelpdeskTicket saved = tickets.save(t);
+        displayIds.assign("ticket", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public HelpdeskTicket resolveTicket(String id) {
-        HelpdeskTicket t = tickets.findById(id).orElseThrow(() -> ApiException.notFound("Ticket not found."));
+        HelpdeskTicket t = tickets.findById(displayIds.resolve("ticket", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Ticket not found."));
         if (!access.companyId().equals(t.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         if (!t.getUserId().equals(access.me().userId()) && !access.me().can("employees.all")) throw ApiException.forbidden("Your role does not allow this.");
         t.setStatus("Resolved");
@@ -452,6 +474,10 @@ public class WorkplaceService {
         m.setUserId(userId);
         m.setCompanyId(access.companyId());
         members.save(m);
+    }
+
+    private String conversation(String conversationId) {
+        return displayIds.resolve("conversation", access.companyId(), conversationId);
     }
 
     private void requireMember(String conversationId) {

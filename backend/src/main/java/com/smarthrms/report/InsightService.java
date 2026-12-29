@@ -9,6 +9,7 @@ import com.smarthrms.audit.AuditLog;
 import com.smarthrms.audit.AuditService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.expense.ExpenseClaim;
 import com.smarthrms.expense.ExpenseClaimRepository;
 import com.smarthrms.helpdesk.HelpdeskTicketRepository;
@@ -66,6 +67,7 @@ public class InsightService {
     private final AuditService audit;
     private final ReportScheduleRepository schedules;
     private final ReportSnapshotRepository snapshots;
+    private final DisplayIdService displayIds;
 
     public InsightService(Access access, AppUserRepository users, AttendanceRecordRepository attendance,
                           LeaveRequestRepository leaves, LeaveTypeRepository leaveTypes, PayrollRunRepository runs,
@@ -73,7 +75,7 @@ public class InsightService {
                           TimesheetLineRepository timesheetLines, AssetRepository assets, PerformanceGoalRepository goals,
                           PerformanceReviewRepository reviews, CandidateRepository candidates, HelpdeskTicketRepository tickets,
                           AppNotificationRepository notes, TimeService time, WorkplaceService workplace, AuditService audit,
-                          ReportScheduleRepository schedules, ReportSnapshotRepository snapshots) {
+                          ReportScheduleRepository schedules, ReportSnapshotRepository snapshots, DisplayIdService displayIds) {
         this.access = access;
         this.users = users;
         this.attendance = attendance;
@@ -95,6 +97,7 @@ public class InsightService {
         this.audit = audit;
         this.schedules = schedules;
         this.snapshots = snapshots;
+        this.displayIds = displayIds;
     }
 
     public Map<String, Object> badges() {
@@ -214,13 +217,15 @@ public class InsightService {
         s.setReportKey(String.valueOf(body.get("reportKey")));
         s.setCadence(String.valueOf(body.getOrDefault("cadence", "Monthly")));
         s.setCreatedBy(access.me().userId());
-        return schedules.save(s);
+        ReportSchedule saved = schedules.save(s);
+        displayIds.assign("schedule", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public void deleteSchedule(String id) {
         access.need("reports");
-        schedules.deleteById(id);
+        schedules.deleteById(displayIds.resolve("schedule", access.companyId(), id));
     }
 
     public List<ReportSnapshot> history() {
@@ -231,7 +236,7 @@ public class InsightService {
     public List<AuditLog> auditList(String q, String userId) {
         access.need("audit");
         return audit.list(access.companyId()).stream()
-                .filter(a -> userId == null || userId.isBlank() || userId.equals(a.getUserId()))
+                .filter(a -> userId == null || userId.isBlank() || access.user(userId).getId().equals(a.getUserId()))
                 .filter(a -> q == null || q.isBlank() || (a.getAction() + " " + a.getDetail() + " " + a.getName()).toLowerCase().contains(q.toLowerCase()))
                 .limit(1000)
                 .toList();

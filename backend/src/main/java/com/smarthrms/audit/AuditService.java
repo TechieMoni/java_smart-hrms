@@ -1,6 +1,7 @@
 package com.smarthrms.audit;
 
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.security.AuthContext;
 import com.smarthrms.security.CurrentUser;
 import org.springframework.stereotype.Service;
@@ -11,9 +12,11 @@ import java.util.List;
 @Service
 public class AuditService {
     private final AuditLogRepository logs;
+    private final DisplayIdService displayIds;
 
-    public AuditService(AuditLogRepository logs) {
+    public AuditService(AuditLogRepository logs, DisplayIdService displayIds) {
         this.logs = logs;
+        this.displayIds = displayIds;
     }
 
     public void log(String action, String detail) {
@@ -32,6 +35,7 @@ public class AuditService {
         row.setDetail(detail == null ? "" : detail);
         row.setAt(Instant.now());
         logs.save(row);
+        displayIds.assign("audit", user.companyId(), row.getId());
     }
 
     public List<AuditLog> list(String companyId) {

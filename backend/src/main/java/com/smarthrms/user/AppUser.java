@@ -12,7 +12,8 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "users", uniqueConstraints = {
         @UniqueConstraint(name = "uk_users_company_email", columnNames = {"company_id", "email"}),
-        @UniqueConstraint(name = "uk_users_company_code", columnNames = {"company_id", "employee_code"})
+        @UniqueConstraint(name = "uk_users_company_code", columnNames = {"company_id", "employee_code"}),
+        @UniqueConstraint(name = "uk_users_company_display", columnNames = {"company_id", "display_id"})
 })
 public class AppUser {
     @Id
@@ -48,6 +49,8 @@ public class AppUser {
     private LocalDate joinDate;
     @Column(name = "employee_code", length = 20)
     private String employeeCode;
+    @Column(name = "display_id")
+    private Integer displayId;
     @Column(name = "attendance_start")
     private LocalDate attendanceStart;
 
@@ -84,6 +87,8 @@ public class AppUser {
     public void setJoinDate(LocalDate joinDate) { this.joinDate = joinDate; }
     public String getEmployeeCode() { return employeeCode; }
     public void setEmployeeCode(String employeeCode) { this.employeeCode = employeeCode; }
+    public Integer getDisplayId() { return displayId; }
+    public void setDisplayId(Integer displayId) { this.displayId = displayId; }
     public LocalDate getAttendanceStart() { return attendanceStart; }
     public void setAttendanceStart(LocalDate attendanceStart) { this.attendanceStart = attendanceStart; }
 }

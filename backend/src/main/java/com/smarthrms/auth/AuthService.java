@@ -3,6 +3,7 @@ package com.smarthrms.auth;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Hashes;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.company.Company;
 import com.smarthrms.company.CompanyRepository;
 import com.smarthrms.security.CurrentUser;
@@ -36,12 +37,13 @@ public class AuthService {
     private final PasswordResetTokenRepository resetTokens;
     private final PasswordEncoder encoder;
     private final JwtService jwt;
+    private final DisplayIdService displayIds;
     private final long refreshDays;
     private final long accessMinutes;
 
     public AuthService(AppUserRepository users, RoleRepository roles, CompanyRepository companies,
                        RefreshTokenRepository refreshTokens, PasswordResetTokenRepository resetTokens,
-                       PasswordEncoder encoder, JwtService jwt,
+                       PasswordEncoder encoder, JwtService jwt, DisplayIdService displayIds,
                        @Value("${smarthrms.jwt.refresh-days}") long refreshDays,
                        @Value("${smarthrms.jwt.access-minutes}") long accessMinutes) {
         this.users = users;
@@ -51,6 +53,7 @@ public class AuthService {
         this.resetTokens = resetTokens;
         this.encoder = encoder;
         this.jwt = jwt;
+        this.displayIds = displayIds;
         this.refreshDays = refreshDays;
         this.accessMinutes = accessMinutes;
     }
@@ -95,6 +98,7 @@ public class AuthService {
     @Transactional
     public Map<String, Object> switchCompany(CurrentUser current, String companyId) {
         if (!current.superAdmin()) throw ApiException.forbidden("Only Super Admin can switch company.");
+        companyId = displayIds.resolve("company", DisplayIdService.GLOBAL, companyId);
         Company company = companies.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found."));
         if (!company.isActive()) throw ApiException.badRequest("That company is disabled.");
         AppUser user = users.findById(current.userId()).orElseThrow(() -> ApiException.unauthorized("Please sign in again."));
@@ -170,6 +174,7 @@ public class AuthService {
         String code = company == null ? "platform" : company.getCode();
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", user.getId());
+        view.put("displayId", user.getDisplayId() != null ? user.getDisplayId() : displayIds.get(user.getId()));
         view.put("name", user.getName());
         view.put("email", user.getEmail());
         view.put("companyId", companyId);

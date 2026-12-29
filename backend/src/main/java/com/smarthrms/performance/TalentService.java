@@ -5,6 +5,7 @@ import com.smarthrms.asset.AssetRepository;
 import com.smarthrms.audit.AuditService;
 import com.smarthrms.common.ApiException;
 import com.smarthrms.common.Ids;
+import com.smarthrms.display.DisplayIdService;
 import com.smarthrms.employee.PeopleService;
 import com.smarthrms.recruitment.Candidate;
 import com.smarthrms.recruitment.CandidateEvent;
@@ -43,12 +44,13 @@ public class TalentService {
     private final Access access;
     private final PeopleService people;
     private final AuditService audit;
+    private final DisplayIdService displayIds;
 
     public TalentService(PerformanceGoalRepository goals, PerformanceReviewRepository reviews, JobOpeningRepository jobs,
                          CandidateRepository candidates, CandidateEventRepository events, AssetRepository assets,
                          TrainingCourseRepository courses, TrainingCompletionRepository completions, SurveyRepository surveys,
                          SurveyQuestionRepository questions, SurveyResponseRepository responses, SurveyAnswerRepository answers,
-                         Access access, PeopleService people, AuditService audit) {
+                         Access access, PeopleService people, AuditService audit, DisplayIdService displayIds) {
         this.goals = goals;
         this.reviews = reviews;
         this.jobs = jobs;
@@ -64,6 +66,7 @@ public class TalentService {
         this.access = access;
         this.people = people;
         this.audit = audit;
+        this.displayIds = displayIds;
     }
 
     public List<PerformanceGoal> myGoals() {
@@ -72,7 +75,7 @@ public class TalentService {
 
     @Transactional
     public PerformanceGoal saveGoal(String id, Map<String, Object> body) {
-        PerformanceGoal g = id == null ? new PerformanceGoal() : goals.findById(id).orElseThrow(() -> ApiException.notFound("Goal not found."));
+        PerformanceGoal g = id == null ? new PerformanceGoal() : goals.findById(displayIds.resolve("goal", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Goal not found."));
         if (g.getId() == null) {
             g.setId(Ids.next());
             g.setCompanyId(access.companyId());
@@ -90,12 +93,14 @@ public class TalentService {
             g.setDueDate(due.isBlank() ? null : LocalDate.parse(due.substring(0, Math.min(10, due.length()))));
         }
         if (g.getTitle() == null || g.getTitle().isBlank()) throw ApiException.badRequest("Enter a goal title.");
-        return goals.save(g);
+        PerformanceGoal saved = goals.save(g);
+        displayIds.assign("goal", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public void deleteGoal(String id) {
-        PerformanceGoal g = goals.findById(id).orElseThrow(() -> ApiException.notFound("Goal not found."));
+        PerformanceGoal g = goals.findById(displayIds.resolve("goal", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Goal not found."));
         if (!g.getUserId().equals(access.me().userId()) && !access.me().can("employees.all")) throw ApiException.forbidden("Your role does not allow this.");
         goals.delete(g);
     }
@@ -117,7 +122,7 @@ public class TalentService {
     @Transactional
     public PerformanceReview review(String userId, Map<String, Object> body) {
         access.needAny("employees", "leave.approve");
-        access.sameCompany(userId);
+        userId = access.sameCompany(userId).getId();
         String period = str(body.getOrDefault("period", String.valueOf(LocalDate.now().getYear())));
         PerformanceReview r = reviews.findByUserIdAndPeriod(userId, period).orElseGet(PerformanceReview::new);
         if (r.getId() == null) r.setId(Ids.next());
@@ -138,7 +143,7 @@ public class TalentService {
     @Transactional
     public JobOpening saveJob(String id, Map<String, Object> body) {
         access.need("recruitment");
-        JobOpening j = id == null ? new JobOpening() : jobs.findById(id).orElseThrow(() -> ApiException.notFound("Job not found."));
+        JobOpening j = id == null ? new JobOpening() : jobs.findById(displayIds.resolve("job", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Job not found."));
         if (j.getId() == null) { j.setId(Ids.next()); j.setCompanyId(access.companyId()); j.setStatus("Open"); }
         j.setTitle(str(body.get("title")));
         j.setDept(str(body.get("dept")));
@@ -146,7 +151,9 @@ public class TalentService {
         j.setOpenings(Math.max(1, num(body.getOrDefault("openings", 1))));
         if (body.containsKey("status")) j.setStatus(str(body.get("status")));
         if (j.getTitle().isBlank()) throw ApiException.badRequest("Enter a job title.");
-        return jobs.save(j);
+        JobOpening saved = jobs.save(j);
+        displayIds.assign("job", access.companyId(), saved.getId());
+        return saved;
     }
 
     public List<Map<String, Object>> candidateList() {
@@ -168,6 +175,7 @@ public class TalentService {
         c.setStage("Applied");
         if (c.getName().isBlank() || c.getEmail().isBlank() || c.getJobId().isBlank()) throw ApiException.badRequest("Enter candidate name, email and job.");
         candidates.save(c);
+        displayIds.assign("candidate", access.companyId(), c.getId());
         event(c, "Applied", "Added");
         return c;
     }
@@ -175,7 +183,7 @@ public class TalentService {
     @Transactional
     public Candidate moveCandidate(String id, Map<String, Object> body) {
         access.need("recruitment");
-        Candidate c = candidates.findById(id).orElseThrow(() -> ApiException.notFound("Candidate not found."));
+        Candidate c = candidates.findById(displayIds.resolve("candidate", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Candidate not found."));
         String stage = str(body.get("stage"));
         if ("Interview".equals(stage)) {
             if (str(body.get("interviewDate")).isBlank() && str(body.get("interview")).isBlank() && c.getInterviewDate() == null) throw ApiException.badRequest("Interview date is required.");
@@ -195,7 +203,7 @@ public class TalentService {
     @Transactional
     public Map<String, Object> saveCandidateDetails(String id, Map<String, Object> body) {
         access.need("recruitment");
-        Candidate c = candidates.findById(id).orElseThrow(() -> ApiException.notFound("Candidate not found."));
+        Candidate c = candidates.findById(displayIds.resolve("candidate", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Candidate not found."));
         if (!access.companyId().equals(c.getCompanyId())) throw ApiException.forbidden("Your role does not allow this.");
         String interview = str(body.getOrDefault("interviewDate", body.get("interview")));
         if (!interview.isBlank()) c.setInterviewDate(LocalDate.parse(interview.substring(0, Math.min(10, interview.length()))));
@@ -208,7 +216,7 @@ public class TalentService {
     @Transactional
     public Map<String, Object> convertCandidate(String id, Map<String, Object> body) {
         access.need("recruitment");
-        Candidate c = candidates.findById(id).orElseThrow(() -> ApiException.notFound("Candidate not found."));
+        Candidate c = candidates.findById(displayIds.resolve("candidate", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Candidate not found."));
         if (!"Hired".equals(c.getStage())) throw ApiException.badRequest("Only a hired candidate can be converted.");
         Map<String, Object> emp = new HashMap<>();
         emp.put("name", c.getName());
@@ -245,14 +253,16 @@ public class TalentService {
         a.setStatus("Available");
         if (a.getName().isBlank()) throw ApiException.badRequest("Enter an asset name.");
         audit.log("Asset added", a.getName());
-        return assets.save(a);
+        Asset saved = assets.save(a);
+        displayIds.assign("asset", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public Asset assignAsset(String id, String userId) {
         access.need("employees.manage");
-        Asset a = assets.findById(id).orElseThrow(() -> ApiException.notFound("Asset not found."));
-        access.sameCompany(userId);
+        Asset a = assets.findById(displayIds.resolve("asset", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Asset not found."));
+        userId = access.sameCompany(userId).getId();
         a.setAssignedTo(userId);
         a.setStatus("Assigned");
         return assets.save(a);
@@ -261,7 +271,7 @@ public class TalentService {
     @Transactional
     public Asset returnAsset(String id) {
         access.need("employees.manage");
-        Asset a = assets.findById(id).orElseThrow(() -> ApiException.notFound("Asset not found."));
+        Asset a = assets.findById(displayIds.resolve("asset", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Asset not found."));
         a.setAssignedTo(null);
         a.setStatus("Available");
         return assets.save(a);
@@ -270,7 +280,7 @@ public class TalentService {
     @Transactional
     public Asset retireAsset(String id) {
         access.need("employees.manage");
-        Asset a = assets.findById(id).orElseThrow(() -> ApiException.notFound("Asset not found."));
+        Asset a = assets.findById(displayIds.resolve("asset", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Asset not found."));
         a.setAssignedTo(null);
         a.setStatus("Retired");
         return assets.save(a);
@@ -320,17 +330,20 @@ public class TalentService {
         c.setDept(str(body.get("dept")));
         if (c.getTitle().isBlank()) throw ApiException.badRequest("Enter a course title.");
         audit.log("Training added", c.getTitle());
-        return courses.save(c);
+        TrainingCourse saved = courses.save(c);
+        displayIds.assign("training", access.companyId(), saved.getId());
+        return saved;
     }
 
     @Transactional
     public void deleteCourse(String id) {
         access.need("employees.manage");
-        courses.deleteById(id);
+        courses.deleteById(displayIds.resolve("training", access.companyId(), id));
     }
 
     @Transactional
     public void completeCourse(String id) {
+        id = displayIds.resolve("training", access.companyId(), id);
         if (completions.findByCourseIdAndUserId(id, access.me().userId()).isPresent()) return;
         TrainingCompletion c = new TrainingCompletion();
         c.setId(Ids.next());
@@ -357,6 +370,7 @@ public class TalentService {
         s.setAnonymous(Boolean.TRUE.equals(body.get("anonymous")));
         s.setStatus("Open");
         surveys.save(s);
+        displayIds.assign("survey", access.companyId(), s.getId());
         Object raw = body.get("questions");
         int i = 0;
         if (raw instanceof List<?> list) {
@@ -379,7 +393,8 @@ public class TalentService {
 
     @Transactional
     public void respond(String surveyId, Map<String, Object> body) {
-        Survey s = surveys.findById(surveyId).orElseThrow(() -> ApiException.notFound("Survey not found."));
+        Survey s = surveys.findById(displayIds.resolve("survey", access.companyId(), surveyId)).orElseThrow(() -> ApiException.notFound("Survey not found."));
+        surveyId = s.getId();
         if (!"Open".equals(s.getStatus())) throw ApiException.badRequest("This survey is closed.");
         if (responses.findBySurveyIdAndUserId(surveyId, access.me().userId()).isPresent()) throw ApiException.badRequest("You already submitted this survey.");
         SurveyResponse r = new SurveyResponse();
@@ -405,16 +420,16 @@ public class TalentService {
     @Transactional
     public void closeSurvey(String id) {
         access.need("employees.manage");
-        Survey s = surveys.findById(id).orElseThrow(() -> ApiException.notFound("Survey not found."));
+        Survey s = surveys.findById(displayIds.resolve("survey", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Survey not found."));
         s.setStatus("Closed");
         surveys.save(s);
     }
 
     public Map<String, Object> surveyResults(String id) {
         access.need("employees.manage");
-        Survey s = surveys.findById(id).orElseThrow(() -> ApiException.notFound("Survey not found."));
+        Survey s = surveys.findById(displayIds.resolve("survey", access.companyId(), id)).orElseThrow(() -> ApiException.notFound("Survey not found."));
         List<Map<String, Object>> qs = new ArrayList<>();
-        for (SurveyQuestion q : questions.findBySurveyIdOrderBySortOrderAsc(id)) {
+        for (SurveyQuestion q : questions.findBySurveyIdOrderBySortOrderAsc(s.getId())) {
             List<SurveyAnswer> ans = answers.findByQuestionId(q.getId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", q.getId());
